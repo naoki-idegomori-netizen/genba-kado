@@ -1,0 +1,9 @@
+{
+  "name": "genba-kado",
+  "private": true,
+  "description": "アールホームリビング現場稼働記録アプリ",
+  "scripts": {
+    "test": "node test/api.test.js && node test/e2e.js",
+    "dev": "node test/server.js"
+  }
+}
