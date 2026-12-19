@@ -215,4 +215,24 @@ step('シートの文字が日付や数式に化けないよう先頭に \' を�
   assert.strictEqual(g.ctx.cell_(12), 12);
 });
 
+step('交通費「別途計算」の人は交通費を計算に入れず、請求書に注記が出る', () => {
+  // 前の版で作ったシート（交通費別途の列なし）でも動くか
+  const head = g.sheets['職人'].rows[0]; head.length = 11; g.ctx.headerOk_ = {}; // 本番は毎回まっさらで動く
+  const id = ok({ action: 'admin.saveWorker', token: admin, worker: { name: '別途次郎', email: 'jiro@example.com', payType: '日当', rate: 15000, transport: 2000, transportSeparate: true } }).worker.id;
+  assert.strictEqual(g.sheets['職人'].rows[0][11], '交通費別途');
+  const w = ok({ action: 'admin.workers', token: admin }).workers.find((x) => x.id === id);
+  assert.strictEqual(w.transportSeparate, true); assert.strictEqual(w.transport, 2000);
+  const jiro = login('jiro@example.com').token;
+  ok({ action: 'saveProfile', token: jiro, profile: { name: '別途次郎', address: '東京都', bank: '銀行' } });
+  punch(jiro, '出勤', s2, '2026-12-08T08:00'); punch(jiro, '退勤', s2, '2026-12-08T17:00');
+  const sw = ok({ action: 'admin.summary', token: admin, month: '2026-12' }).workers.find((x) => x.workerId === id);
+  assert.strictEqual(sw.totalTransport, 0); assert.strictEqual(sw.total, 15000); assert.strictEqual(sw.transportSeparate, true);
+  const inv = ok({ action: 'admin.createInvoice', token: admin, workerId: id, month: '2026-12', addTax: false });
+  assert.strictEqual(inv.invoice.amount, 15000);
+  assert.match(require('fs').readFileSync(g.files[g.files.length - 1], 'utf8'), /交通費は別途精算/);
+  // チェックを外すと計算に入る
+  ok({ action: 'admin.saveWorker', token: admin, worker: { id, name: '別途次郎', email: 'jiro@example.com', payType: '日当', rate: 15000, transport: 2000, transportSeparate: false } });
+  assert.strictEqual(ok({ action: 'admin.summary', token: admin, month: '2026-12' }).workers.find((x) => x.workerId === id).total, 17000);
+});
+
 console.log('\nすべてのテストに通りました');

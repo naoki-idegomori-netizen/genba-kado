@@ -374,7 +374,7 @@
           return '<tr><td>' + esc(s.siteName) + (s.ledger ? '<div class="muted small">台帳：' + esc(s.ledger) + '</div>' : '') + '</td><td class="r">' + s.days + '日</td><td class="r">' + hours(s.hours) + '</td><td class="r">' + yen(s.pay) + '</td><td class="r">' + yen(s.transport) + '</td><td class="r"><b>' + yen(s.total) + '</b></td></tr>';
         }).join('');
         var inv = w.invoices.map(function (x) { return '<li><a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.no) + '</a>　' + yen(x.amount) + '　<span class="muted small">' + esc(x.createdAt) + '</span></li>'; }).join('');
-        return '<div class="card"><div class="wcard-head"><h3>' + esc(w.name) + ' <span class="tag">' + esc(w.payType) + ' ' + yen(w.rate) + (w.transport ? '・交通費 ' + yen(w.transport) + '/日' : '') + '</span></h3><span class="total-big">' + yen(w.total) + '</span></div>' +
+        return '<div class="card"><div class="wcard-head"><h3>' + esc(w.name) + ' <span class="tag">' + esc(w.payType) + ' ' + yen(w.rate) + (w.transportSeparate ? '・交通費 別途' : w.transport ? '・交通費 ' + yen(w.transport) + '/日' : '') + '</span></h3><span class="total-big">' + yen(w.total) + '</span></div>' +
           '<div class="muted small">' + w.totalDays + '日・' + hours(w.totalHours) + '（報酬 ' + yen(w.totalPay) + ' ＋ 交通費 ' + yen(w.totalTransport) + '）</div>' +
           (w.issues.length ? '<div class="alert warn" style="margin-top:8px">打刻もれ・要確認が ' + w.issues.length + ' 件あります（その分は集計に入っていません）。「打刻」タブで直してください。</div>' : '') +
           (rows ? '<div class="scroll-x"><table class="list"><tr><th>現場</th><th class="r">日数</th><th class="r">時間</th><th class="r">報酬</th><th class="r">交通費</th><th class="r">計</th></tr>' + rows + '</table></div>' : '<div class="muted">この月の稼働はありません</div>') +
@@ -464,7 +464,7 @@
     return loadRefs().then(function () {
       var cards = st.admin.workers.map(function (w) {
         var p = w.profile || {};
-        return '<div class="card"><div class="wcard-head"><h3>' + esc(w.name) + '</h3><span class="tag">' + esc(w.payType) + ' ' + yen(w.rate) + (w.transport ? '・交通費 ' + yen(w.transport) + '/日' : '') + '</span></div>' +
+        return '<div class="card"><div class="wcard-head"><h3>' + esc(w.name) + '</h3><span class="tag">' + esc(w.payType) + ' ' + yen(w.rate) + (w.transportSeparate ? '・交通費 別途' : w.transport ? '・交通費 ' + yen(w.transport) + '/日' : '') + '</span></div>' +
           '<div class="muted small">' + esc(w.email) + '・ログイン中の端末 ' + w.logins + '台</div>' +
           '<div class="small" style="margin-top:6px">請求者：' + esc(p.name || '未入力') + (p.invoiceNo ? '（' + esc(p.invoiceNo) + '）' : '') + '<br>住所：' + esc(p.address || '未入力') + '<br>振込先：' + esc(p.bank || '未入力') + '</div>' +
           '<div class="spacer"></div><div class="row"><button class="btn-sm" data-edit="' + esc(w.id) + '">直す</button>' +
@@ -489,20 +489,23 @@
 
   function workerDialog(w) {
     var isNew = !w;
-    w = w || { name: '', email: '', payType: '日当', rate: '', transport: '' };
+    w = w || { name: '', email: '', payType: '日当', rate: '', transport: '', transportSeparate: false };
     openDialog('<h3>' + (isNew ? '職人を登録' : '職人を直す') + '</h3>' +
       '<label>名前</label><input name="name" required maxlength="40" value="' + esc(w.name) + '">' +
       '<label>メールアドレス（ログインに使う）</label><input type="email" name="email" required value="' + esc(w.email) + '">' +
       '<label>日当か時給か</label><select name="payType"><option' + (w.payType !== '時給' ? ' selected' : '') + '>日当</option><option' + (w.payType === '時給' ? ' selected' : '') + '>時給</option></select>' +
       '<label>単価（円）</label><input type="number" name="rate" min="0" step="1" inputmode="numeric" value="' + esc(w.rate) + '">' +
-      '<label>交通費（1日あたり・円）</label><input type="number" name="transport" min="0" step="1" inputmode="numeric" value="' + esc(w.transport) + '">' +
+      '<label>交通費（1日あたり・円）</label><input type="number" name="transport" min="0" step="1" inputmode="numeric" value="' + esc(w.transport) + '"' + (w.transportSeparate ? ' disabled' : '') + '>' +
+      '<label class="row" style="color:var(--text)"><input type="checkbox" name="transportSeparate"' + (w.transportSeparate ? ' checked' : '') + '> 別途計算（アプリの計算に入れない）</label>' +
       (isNew ? '' : '<p class="muted small">メールアドレスを変えると、今のスマホのログインは切れます。</p>') +
       '<div class="dlg-err alert err" hidden></div>' +
       '<div class="actions"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="btn-primary">保存</button></div>',
       function (v, fd) {
-        return api('admin.saveWorker', { worker: { id: w.id, name: fd.name, email: fd.email, payType: fd.payType, rate: fd.rate, transport: fd.transport } })
+        return api('admin.saveWorker', { worker: { id: w.id, name: fd.name, email: fd.email, payType: fd.payType, rate: fd.rate, transport: fd.transport != null ? fd.transport : w.transport, transportSeparate: !!fd.transportSeparate } })
           .then(function () { toast('保存しました', 'ok'); render(); });
       });
+    var sep = dlgForm.querySelector('input[name=transportSeparate]');
+    sep.onchange = function () { dlgForm.transport.disabled = sep.checked; };
   }
 
   /* ---------- 起動 ---------- */

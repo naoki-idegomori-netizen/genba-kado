@@ -181,6 +181,17 @@ const step = async (name, fn) => { await fn(); console.log('✔ ' + name); };
       await phone.waitForSelector('input[name=email]');
     });
 
+    await step('管理者：交通費「別途計算」にチェックすると入力欄が止まり、保存される', async () => {
+      await admin.click('button[data-edit]');
+      await admin.check('dialog input[name=transportSeparate]');
+      assert.strictEqual(await admin.isDisabled('dialog input[name=transport]'), true);
+      await admin.screenshot({ path: path.join(shots, '09_管理者_交通費別途.png') });
+      await admin.click('dialog button[value=ok]');
+      await admin.waitForSelector('text=交通費 別途');
+      assert.strictEqual(g.sheets['職人'].rows[1][11], '別途');
+      assert.strictEqual(g.sheets['職人'].rows[1][5], 1000); // 入れてあった額は消さない
+    });
+
     assert.deepStrictEqual(errors, [], '画面のエラー：\n' + errors.join('\n'));
     console.log('\nブラウザのテストもすべて通りました。スクリーンショット：' + shots);
   } catch (e) {

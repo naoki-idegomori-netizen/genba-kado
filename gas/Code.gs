@@ -22,7 +22,7 @@ var SHEET_NAMES = {
 };
 
 var COLUMNS = {
-  workers: ['ID', '名前', 'メール', '区分', '単価', '交通費', '請求者氏名', '住所', 'インボイス登録番号', '振込先', '登録日時'],
+  workers: ['ID', '名前', 'メール', '区分', '単価', '交通費', '請求者氏名', '住所', 'インボイス登録番号', '振込先', '登録日時', '交通費別途'],
   sites: ['ID', '現場名', '作成者', '作成日時', '統合先ID', '現場台帳', '状態'],
   punches: ['ID', '時刻', '日時', '職人ID', '現場ID', '種別', '緯度', '経度', '精度m', '記録元', '更新日時', '削除'],
   sessions: ['トークン', '職人ID', 'メール', '作成日時'],
@@ -296,7 +296,7 @@ function adminWorkers_() {
 function workerOut_(w, loginCount) {
   return {
     id: w['ID'], name: w['名前'], email: w['メール'], payType: w['区分'] || '日当', rate: Number(w['単価']) || 0,
-    transport: Number(w['交通費']) || 0, profile: profileOf_(w), createdAt: w['登録日時'], logins: loginCount || 0
+    transport: Number(w['交通費']) || 0, transportSeparate: !!w['交通費別途'], profile: profileOf_(w), createdAt: w['登録日時'], logins: loginCount || 0
   };
 }
 
@@ -309,6 +309,7 @@ function adminSaveWorker_(x) {
   var payType = x.payType === '時給' ? '時給' : '日当';
   var rate = Math.max(0, Math.round(Number(x.rate) || 0));
   var transport = Math.max(0, Math.round(Number(x.transport) || 0));
+  var separate = x.transportSeparate ? '別途' : '';
   var all = readAll_('workers');
   var dup = all.filter(function (w) { return normEmail_(w['メール']) === email && w['ID'] !== x.id; })[0];
   if (dup) throw new Error('このメールアドレスは「' + dup['名前'] + '」さんで登録済みです');
@@ -316,12 +317,12 @@ function adminSaveWorker_(x) {
     var w = all.filter(function (r) { return r['ID'] === x.id; })[0];
     if (!w) throw new Error('職人さんが見つかりません');
     var emailChanged = normEmail_(w['メール']) !== email;
-    w['名前'] = name; w['メール'] = email; w['区分'] = payType; w['単価'] = rate; w['交通費'] = transport;
+    w['名前'] = name; w['メール'] = email; w['区分'] = payType; w['単価'] = rate; w['交通費'] = transport; w['交通費別途'] = separate;
     update_('workers', w._row, w);
     if (emailChanged) deleteWhere_('sessions', function (s) { return s['職人ID'] === w['ID']; });
     return { worker: workerOut_(w) };
   }
-  var nw = { 'ID': newId_('W'), '名前': name, 'メール': email, '区分': payType, '単価': rate, '交通費': transport, '請求者氏名': '', '住所': '', 'インボイス登録番号': '', '振込先': '', '登録日時': fmt_(Date.now()) };
+  var nw = { 'ID': newId_('W'), '名前': name, 'メール': email, '区分': payType, '単価': rate, '交通費': transport, '請求者氏名': '', '住所': '', 'インボイス登録番号': '', '振込先': '', '登録日時': fmt_(Date.now()), '交通費別途': separate };
   append_('workers', nw);
   return { worker: workerOut_(nw) };
 }
@@ -443,7 +444,7 @@ function adminSummary_(month) {
   var out = data.workers.map(function (w) {
     var c = calc.workers[w['ID']] || { sites: {}, issues: [], totalDays: 0, totalHours: 0, totalPay: 0, totalTransport: 0 };
     return {
-      workerId: w['ID'], name: w['名前'], payType: w['区分'] || '日当', rate: Number(w['単価']) || 0, transport: Number(w['交通費']) || 0,
+      workerId: w['ID'], name: w['名前'], payType: w['区分'] || '日当', rate: Number(w['単価']) || 0, transport: Number(w['交通費']) || 0, transportSeparate: !!w['交通費別途'],
       hasInvoiceNo: !!w['インボイス登録番号'], profileMissing: profileMissing_(w),
       sites: Object.keys(c.sites).map(function (k) { var s = c.sites[k]; return { siteId: k, siteName: s.siteName, ledger: s.ledger, days: s.days, hours: round2_(s.hours), pay: s.pay, transport: s.transport, total: s.pay + s.transport }; }),
       issues: c.issues, totalDays: c.totalDays, totalHours: round2_(c.totalHours), totalPay: c.totalPay, totalTransport: c.totalTransport,
@@ -522,7 +523,7 @@ function adminCreateInvoice_(req) {
 
   var html = invoiceHtml_({
     no: no, month: month, issueDate: jpDate_(issueDate), dueDate: jpDate_(dueDate),
-    w: w, lines: lines, subtotal: subtotal, tax: tax, total: total, addTax: addTax
+    w: w, lines: lines, transportSeparate: !!w['交通費別途'], subtotal: subtotal, tax: tax, total: total, addTax: addTax
   });
   var fileName = '請求書_' + w['名前'] + '_' + month + (existing ? '_' + (existing + 1) : '') + '.pdf';
   var pdf = Utilities.newBlob(html, 'text/html', 'invoice.html').getAs('application/pdf').setName(fileName);
@@ -568,6 +569,7 @@ function invoiceHtml_(d) {
     '<table class="sum" style="width:45%;margin-left:55%"><tr><td class="k">小計</td><td class="r">' + yen_(d.subtotal) + '</td></tr>' +
     (d.addTax ? '<tr><td class="k">消費税（10%）</td><td class="r">' + yen_(d.tax) + '</td></tr>' : '') +
     '<tr><td class="k"><b>合計</b></td><td class="r"><b>' + yen_(d.total) + '</b></td></tr></table>' +
+    (d.transportSeparate ? '<p style="font-size:9.5pt">※ 交通費は別途精算します。</p>' : '') +
     '<div class="box">お支払期限：' + esc_(d.dueDate) + '<br>お振込先：' + nl2br(w['振込先'] || '') + '</div>' +
     '</body></html>';
 }
@@ -620,7 +622,7 @@ function calcMonth_(data, month, onlyWorkerId) {
     // 日ごとにまとめて休憩・日当・交通費を現場へ割り振る
     var byDate = {};
     segments.forEach(function (g) { (byDate[g.date] = byDate[g.date] || []).push(g); });
-    var rate = Number(w['単価']) || 0, transport = Number(w['交通費']) || 0, hourly = w['区分'] === '時給';
+    var rate = Number(w['単価']) || 0, transport = w['交通費別途'] ? 0 : (Number(w['交通費']) || 0), hourly = w['区分'] === '時給';
     var sites = {};
     Object.keys(byDate).sort().forEach(function (date) {
       var gs = byDate[date];
@@ -673,12 +675,24 @@ function readAll_(key) {
 }
 
 function append_(key, obj) {
+  ensureHeader_(key);
   sheet_(key).appendRow(COLUMNS[key].map(function (c) { return cell_(obj[c]); }));
 }
 
 function update_(key, row, obj) {
+  ensureHeader_(key);
   var cols = COLUMNS[key];
   sheet_(key).getRange(row, 1, 1, cols.length).setValues([cols.map(function (c) { return cell_(obj[c]); })]);
+}
+
+// あとから足した列の見出しが無ければ書き足す（作り直し不要にするため）
+var headerOk_ = {};
+function ensureHeader_(key) {
+  if (headerOk_[key]) return;
+  var cols = COLUMNS[key], sh = sheet_(key);
+  var head = sh.getRange(1, 1, 1, cols.length).getValues()[0];
+  if (head.join('|') !== cols.join('|')) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+  headerOk_[key] = true;
 }
 
 function deleteWhere_(key, pred) {

@@ -46,7 +46,8 @@ input, select, textarea {
 }
 textarea { min-height: 72px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--navy-2); outline-offset: 0; border-color: var(--navy-2); }
-input[type=checkbox] { width: auto; }
+input[type=checkbox] { width: auto; width: 20px; height: 20px; }
+input:disabled { background: #eef1f5; color: #9aa5b1; }
 
 button, .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
