@@ -11,6 +11,8 @@ var TZ = 'Asia/Tokyo';
 var BREAK_OVER_HOURS = 6;   // 1日の稼働がこの時間を超えたら
 var BREAK_HOURS = 1;        // この時間の休憩を引く（時給の人の支払いに使う）
 var TAX_RATE = 0.1;
+var RECENT_USE_DAYS = 30;   // この日数のうちに誰かが打刻した現場は、職人さんの一覧に出す
+var NEW_SITE_DAYS = 7;      // 作ってからこの日数の現場も出す（それ以外は「さがす」で出る）
 
 var SHEET_NAMES = {
   workers: '職人',
@@ -215,14 +217,31 @@ function saveProfile_(user, p) {
 
 function workerSites_(user) {
   var sites = readAll_('sites').filter(isActiveSite_);
-  var punches = readAll_('punches').filter(function (p) { return p['職人ID'] === user.workerId && !p['削除']; });
-  var lastUse = {};
-  punches.forEach(function (p) { lastUse[p['現場ID']] = Math.max(lastUse[p['現場ID']] || 0, Number(p['時刻'])); });
+  var punches = readAll_('punches').filter(function (p) { return !p['削除']; });
+  var lastUse = {}, lastUseAny = {};
+  punches.forEach(function (p) {
+    var t = Number(p['時刻']), id = p['現場ID'];
+    lastUseAny[id] = Math.max(lastUseAny[id] || 0, t);
+    if (p['職人ID'] === user.workerId) lastUse[id] = Math.max(lastUse[id] || 0, t);
+  });
   sites.sort(function (a, b) {
     var d = (lastUse[b['ID']] || 0) - (lastUse[a['ID']] || 0);
+    if (d !== 0) return d;
+    d = (lastUseAny[b['ID']] || 0) - (lastUseAny[a['ID']] || 0);
     return d !== 0 ? d : String(b['作成日時']).localeCompare(String(a['作成日時']));
   });
-  return { sites: sites.map(siteOut_), status: currentStatus_(user.workerId) };
+  var now = Date.now(), day = 86400000;
+  var status = currentStatus_(user.workerId);
+  return {
+    sites: sites.map(function (x) {
+      var o = siteOut_(x);
+      var created = parseFmt_(x['作成日時']);
+      o.recent = (lastUseAny[x['ID']] || 0) >= now - RECENT_USE_DAYS * day || created >= now - NEW_SITE_DAYS * day || (status.working && status.siteId === x['ID']);
+      return o;
+    }),
+    status: status,
+    hideRule: { useDays: RECENT_USE_DAYS, newDays: NEW_SITE_DAYS }
+  };
 }
 
 function isActiveSite_(s) { return s['状態'] !== '統合済' && s['状態'] !== '終了'; }
@@ -724,6 +743,11 @@ function ym_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM'); }
 function hm_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'HH:mm'); }
 function localInput_(ms) { return Utilities.formatDate(new Date(ms), TZ, "yyyy-MM-dd'T'HH:mm"); }
 function jpDate_(d) { return Utilities.formatDate(d, TZ, 'yyyy年M月d日'); }
+// 'yyyy/MM/dd HH:mm'（日本時間）→ ms。読めなければ 0
+function parseFmt_(s) {
+  var m = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2})/.exec(String(s || ''));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5]) : 0;
+}
 function parseLocal_(s) {
   var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(s || ''));
   if (!m) throw new Error('日時を正しく入れてください');

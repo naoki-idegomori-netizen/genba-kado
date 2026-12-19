@@ -127,6 +127,21 @@ step('集計：日当の分け方・休憩・交通費・打刻もれ', () => {
   assert.match(h.issues[0].kind, /出勤の打刻がありません/);
 });
 
+step('しばらく使っていない現場は recent=false（職人の一覧でかくす）', () => {
+  g.setNow(jst('2026-10-01T09:00'));
+  const old = ok({ action: 'createSite', token: taro, name: '古い現場' }).site.id;
+  g.setNow(jst('2026-12-10T08:00'));
+  const r = ok({ action: 'sites', token: taro });
+  const by = Object.fromEntries(r.sites.map((x) => [x.id, x]));
+  assert.strictEqual(by[old].recent, false);
+  assert.strictEqual(by[s1].recent, true);   // 12/4 に打刻あり
+  assert.strictEqual(r.hideRule.useDays, 30);
+  g.setNow(jst('2027-01-20T08:00'));        // 最後の打刻から30日を過ぎた
+  assert.strictEqual(ok({ action: 'sites', token: taro }).sites.find((x) => x.id === s1).recent, false);
+  g.setNow(jst('2026-12-10T08:00'));
+  ok({ action: 'admin.saveSite', token: admin, site: { id: old, state: '終了' } });
+});
+
 step('職人の履歴（日またぎの表示）', () => {
   const r = ok({ action: 'history', token: hana, month: '2026-12' });
   assert.strictEqual(r.totalDays, 2);

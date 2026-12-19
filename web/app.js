@@ -170,7 +170,7 @@
   /* ---------- 職人：打刻 ---------- */
   function viewPunch() {
     return api('sites').then(function (d) {
-      st.sites = d.sites; st.me.status = d.status;
+      st.sites = d.sites; st.me.status = d.status; st.hideRule = d.hideRule || { useDays: 30 };
       if (d.status.working) st.selSite = d.status.siteId;
       if (!st.selSite || !st.sites.some(function (s) { return s.id === st.selSite; })) st.selSite = st.sites[0] ? st.sites[0].id : null;
       drawPunch();
@@ -182,15 +182,20 @@
     var status = s.working
       ? '<div class="status on">出勤中<div class="big">' + esc(s.siteName) + '</div><span class="small">' + esc(s.sinceText) + ' から</span></div>'
       : '<div class="status off">いまは退勤しています' + (s.lastOut ? '<div class="small">前回の退勤：' + esc(s.lastOut) + '</div>' : '') + '</div>';
-    var f = st.siteFilter.trim().toLowerCase();
-    var list = st.sites.filter(function (x) { return !f || x.name.toLowerCase().indexOf(f) >= 0; });
+    var f = normName(st.siteFilter);
+    var hidden = st.sites.filter(function (x) { return x.recent === false && x.id !== st.selSite; }).length;
+    // さがしているときは全部から、そうでないときは最近の現場だけ
+    var list = st.sites.filter(function (x) {
+      return f ? normName(x.name).indexOf(f) >= 0 : (x.recent !== false || x.id === st.selSite);
+    });
     var items = list.map(function (x) {
       return '<button class="site-item ' + (x.id === st.selSite ? 'sel' : '') + '" data-id="' + esc(x.id) + '"><span class="dot"></span><span>' + esc(x.name) + '</span></button>';
     }).join('') || '<div class="muted">' + (st.sites.length ? '見つかりません' : 'まだ現場がありません。下の「新しい現場を作る」から作ってください') + '</div>';
     app.innerHTML = status +
       '<div class="card"><h3>現場を選ぶ</h3>' +
-      (st.sites.length > 6 ? '<input id="filter" placeholder="現場名でさがす" value="' + esc(st.siteFilter) + '"><div class="spacer"></div>' : '') +
+      (st.sites.length > 6 || hidden ? '<input id="filter" placeholder="' + (hidden ? '現場名でさがす（かくれている現場も出ます）' : '現場名でさがす') + '" value="' + esc(st.siteFilter) + '"><div class="spacer"></div>' : '') +
       '<div class="site-list" id="siteList">' + items + '</div>' +
+      (!f && hidden ? '<p class="muted small">' + (st.hideRule || {}).useDays + '日使っていない現場（' + hidden + '件）はかくしています。上の欄で名前をさがすと出ます。</p>' : '') +
       '<div class="spacer"></div><button class="btn-block" id="newSite">＋ 新しい現場を作る</button></div>' +
       '<div class="punch-buttons">' +
       '<button class="punch punch-in ' + (s.working ? 'dim' : '') + '" id="pin">出勤<small>現場に着いた</small></button>' +
@@ -207,11 +212,43 @@
     $('#pout').onclick = function () { doPunch('退勤', this); };
   }
 
+  function normName(n) { return String(n || '').replace(/[\s　]+/g, '').toLowerCase().normalize('NFKC'); }
+  function coreName(n) { return normName(n).replace(/様邸|様宅|さん|様|邸|宅|工事|現場|改修|リフォーム|新築/g, ''); }
+  function bigrams(t) { var a = []; for (var i = 0; i < t.length - 1; i++) a.push(t.slice(i, i + 2)); return a; }
+  function similarName(a, b) {
+    var x = coreName(a), y = coreName(b);
+    if (x.length >= 2 && y.length >= 2 && (x.indexOf(y) >= 0 || y.indexOf(x) >= 0)) return true;
+    var bx = bigrams(x), by = bigrams(y);
+    if (!bx.length || !by.length) return false;
+    var hit = 0, pool = by.slice();
+    bx.forEach(function (g) { var i = pool.indexOf(g); if (i >= 0) { hit++; pool.splice(i, 1); } });
+    return 2 * hit / (bx.length + by.length) >= 0.6;
+  }
+  function pickSite(id) {
+    st.selSite = id; st.siteFilter = '';
+    dlg.close(); drawPunch(); toast('現場を選びました', 'ok');
+  }
+
   function newSiteDialog() {
     openDialog('<h3>新しい現場を作る</h3><label>現場名</label><input name="name" required maxlength="40" placeholder="例：田中様邸 浴室リフォーム">' +
-      '<p class="muted small">同じ名前の現場がすでにあるときは、そちらを選びます。</p><div class="dlg-err alert err" hidden></div>' +
-      '<div class="actions"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="btn-primary">作る</button></div>',
+      '<input type="hidden" name="force" value=""><div id="similar"></div>' +
+      '<p class="muted small">似た名前の現場があるときは、先にお知らせします。</p><div class="dlg-err alert err" hidden></div>' +
+      '<div class="actions"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="btn-primary" id="mkSite">作る</button></div>',
       function (v, fd) {
+        if (!fd.force) {
+          var cands = st.sites.filter(function (x) { return similarName(x.name, fd.name); }).slice(0, 5);
+          if (cands.length) {
+            var box = dlgForm.querySelector('#similar');
+            box.innerHTML = '<div class="alert warn"><b>この現場ではありませんか？</b><div class="site-list" style="margin-top:8px">' +
+              cands.map(function (x) { return '<button type="button" class="site-item" data-pick="' + esc(x.id) + '"><span class="dot"></span><span>' + esc(x.name) + '</span></button>'; }).join('') +
+              '</div><div class="small" style="margin-top:6px">ちがうときは「それでも新しく作る」を押してください。</div></div>';
+            Array.prototype.forEach.call(box.querySelectorAll('[data-pick]'), function (b) { b.onclick = function () { pickSite(b.dataset.pick); }; });
+            dlgForm.elements.force.value = '1';
+            dlgForm.querySelector('#mkSite').textContent = 'それでも新しく作る';
+            dlgForm.elements.name.oninput = function () { dlgForm.elements.force.value = ''; box.innerHTML = ''; dlgForm.querySelector('#mkSite').textContent = '作る'; };
+            return true;
+          }
+        }
         return api('createSite', { name: fd.name }).then(function (d) {
           if (!st.sites.some(function (x) { return x.id === d.site.id; })) st.sites.unshift(d.site);
           st.selSite = d.site.id; st.siteFilter = '';

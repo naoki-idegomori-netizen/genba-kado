@@ -118,6 +118,40 @@ const step = async (name, fn) => { await fn(); console.log('✔ ' + name); };
       await phone.screenshot({ path: path.join(shots, '04_職人_マイページ.png'), fullPage: true });
     });
 
+    await step('使っていない現場はかくれて、さがすと出る', async () => {
+      g.setNow(Date.now() - 60 * 86400000);
+      g.ctx.createSite_({ role: 'admin' }, '昔の現場 佐藤様邸');
+      g.setNow(null);
+      await phone.click('button[data-tab=punch]');
+      await phone.waitForSelector('text=はかくしています');
+      assert.strictEqual(await phone.$('.site-item:has-text("昔の現場")'), null);
+      await phone.fill('#filter', '佐藤');
+      await phone.waitForSelector('.site-item:has-text("昔の現場 佐藤様邸")');
+      await phone.screenshot({ path: path.join(shots, '12_職人_さがす.png') });
+      await phone.fill('#filter', '');
+      await phone.waitForSelector('text=はかくしています');
+    });
+
+    await step('似た名前の現場を作ろうとすると「この現場ではありませんか？」が出る', async () => {
+      const before = g.sheets['現場'].rows.length;
+      await phone.click('#newSite');
+      await phone.fill('dialog input[name=name]', '田中邸 浴室');
+      await phone.click('dialog button[value=ok]');
+      await phone.waitForSelector('dialog[open] >> text=この現場ではありませんか');
+      await phone.screenshot({ path: path.join(shots, '13_職人_似た現場.png') });
+      await phone.click('dialog [data-pick]');
+      await phone.waitForSelector('.site-item.sel:has-text("田中様邸 浴室リフォーム")');
+      assert.strictEqual(g.sheets['現場'].rows.length, before, '現場は増えない');
+      // 「それでも新しく作る」なら作れる
+      await phone.click('#newSite');
+      await phone.fill('dialog input[name=name]', '田中様邸 浴室 2階');
+      await phone.click('dialog button[value=ok]');
+      await phone.waitForSelector('dialog[open] >> text=それでも新しく作る');
+      await phone.click('dialog button[value=ok]');
+      await phone.waitForSelector('.site-item.sel:has-text("田中様邸 浴室 2階")');
+      assert.strictEqual(g.sheets['現場'].rows.length, before + 1);
+    });
+
     // ---------- 職人（GPSを許可していないスマホ）----------
     await step('GPSが取れないときは「位置なしで記録」を選べる', async () => {
       const ctx2 = await browser.newContext({ ...devices['iPhone 13'] }); // 位置情報の許可なし
