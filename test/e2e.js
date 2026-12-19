@@ -141,6 +141,15 @@ const step = async (name, fn) => { await fn(); console.log('✔ ' + name); };
       await admin.screenshot({ path: path.join(shots, '06_管理者_打刻.png'), fullPage: true });
     });
 
+    await step('管理者：打刻を追加するときは今の日時が入っている', async () => {
+      await admin.click('#add');
+      const v = await admin.inputValue('dialog input[name=local]');
+      const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
+      assert.ok(Math.abs(Date.parse(v + 'Z') - Date.parse(now + 'Z')) <= 120000, v + ' / ' + now);
+      await admin.screenshot({ path: path.join(shots, '10_管理者_打刻追加.png') });
+      await admin.click('dialog button[value=cancel]');
+    });
+
     await step('管理者：現場に台帳名を付ける', async () => {
       await admin.click('button[data-tab=a-sites]');
       await admin.click('button[data-site]');

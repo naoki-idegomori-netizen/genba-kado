@@ -346,7 +346,9 @@
   function punchDialog(p) {
     if (p && p.missing) return toast('この打刻は別の月です。月を切り替えてください', 'err');
     var isNew = !p;
-    p = p || { type: '出勤', local: '', siteId: '', workerId: st.admin.workerFilter };
+    // 追加のときは、今の日時（日本時間）を最初から入れておく
+    var nowJst = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
+    p = p || { type: '出勤', local: nowJst, siteId: '', workerId: st.admin.workerFilter };
     openDialog('<h3>' + (isNew ? '打刻を追加' : '打刻を直す') + '</h3>' +
       (isNew ? '<label>職人</label><select name="workerId" required>' + workerOptions(p.workerId, false) + '</select>' : '<p class="muted small">' + esc(p.workerName) + ' さん・最初の記録 ' + esc(p.atText) + '</p>') +
       '<label>種別</label><select name="type"><option' + (p.type === '出勤' ? ' selected' : '') + '>出勤</option><option' + (p.type === '退勤' ? ' selected' : '') + '>退勤</option></select>' +
