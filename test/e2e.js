@@ -190,6 +190,34 @@ const step = async (name, fn) => { await fn(); console.log('✔ ' + name); };
       await phone.waitForSelector('input[name=email]');
     });
 
+    await step('管理者：職人の画面をお試しで見る（記録は残らない）', async () => {
+      await admin.click('button[data-tab=a-workers]');
+      const before = g.sheets['打刻'].rows.length, sitesBefore = g.sheets['現場'].rows.length;
+      await admin.click('#demo');
+      await admin.waitForSelector('#demoBanner:has-text("お試し中")');
+      await admin.waitForSelector('.site-item:has-text("田中様邸 浴室リフォーム")'); // 本物の現場が出る
+      await admin.click('#newSite');
+      await admin.fill('dialog input[name=name]', 'お試しの現場');
+      await admin.click('dialog button[value=ok]');
+      await admin.waitForSelector('.site-item.sel:has-text("お試しの現場")');
+      await admin.click('#pin');
+      await admin.waitForSelector('dialog[open] >> text=位置情報が取れません', { timeout: 20000 });
+      await admin.click('dialog button[value=ok]');
+      await admin.waitForSelector('.status.on:has-text("お試しの現場")');
+      await admin.screenshot({ path: path.join(shots, '11_管理者_お試し.png') });
+      await admin.click('#pout');
+      await admin.waitForSelector('dialog[open] >> text=位置情報が取れません', { timeout: 20000 });
+      await admin.click('dialog button[value=ok]');
+      await admin.waitForSelector('.status.off');
+      await admin.click('button[data-tab=history]');
+      await admin.waitForSelector('text=お試しの現場');
+      assert.strictEqual(g.sheets['打刻'].rows.length, before, '打刻は増えない');
+      assert.strictEqual(g.sheets['現場'].rows.length, sitesBefore, '現場は増えない');
+      await admin.click('#demoExit');
+      await admin.waitForSelector('#add:has-text("職人を登録")');
+      assert.strictEqual(await admin.$('#demoBanner'), null);
+    });
+
     await step('管理者：交通費「別途計算」にチェックすると入力欄が止まり、保存される', async () => {
       await admin.click('button[data-edit]');
       await admin.check('dialog input[name=transportSeparate]');

@@ -137,3 +137,8 @@ a { color: var(--navy-2); }
 .issue-list { margin: 0; padding-left: 18px; font-size: 14px; }
 .wcard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .total-big { font-size: 22px; font-weight: 700; }
+
+.demo-banner {
+  display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: var(--amber-bg); color: #6d4300; border-bottom: 1px solid #f3d7a6; padding: 8px 16px; font-size: 14px; font-weight: 600;
+}

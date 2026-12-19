@@ -34,6 +34,9 @@
   }
 
   function api(action, data) {
+    if (st.demo && DEMO[action]) {
+      try { return Promise.resolve(DEMO[action](data || {})); } catch (e) { return Promise.reject(e); }
+    }
     if (!API_URL || /XXXX/.test(API_URL)) return Promise.reject(new Error('config.js にサーバーのURLが入っていません'));
     var body = Object.assign({ action: action, token: st.token }, data || {});
     return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
@@ -112,6 +115,15 @@
     Array.prototype.forEach.call(tabs.querySelectorAll('button'), function (b) {
       b.onclick = function () { st.tab = b.dataset.tab; render(); window.scrollTo(0, 0); };
     });
+    var banner = document.getElementById('demoBanner');
+    if (st.demo) {
+      if (!banner) {
+        banner = document.createElement('div'); banner.id = 'demoBanner'; banner.className = 'demo-banner';
+        document.body.insertBefore(banner, app);
+      }
+      banner.innerHTML = '<span>お試し中：職人さんの画面です。押しても記録は残りません</span><button class="btn-sm" id="demoExit">管理者の画面に戻る</button>';
+      document.getElementById('demoExit').onclick = exitDemo;
+    } else if (banner) banner.remove();
     app.innerHTML = '<div class="loading">読み込み中…</div>';
     var views = {
       punch: viewPunch, history: viewHistory, mypage: viewMypage,
@@ -290,7 +302,8 @@
         .then(function (d) { st.me.profile = d.profile; busy(btn, false); toast('保存しました', 'ok'); })
         .catch(function (err) { busy(btn, false); toast(err.message, 'err'); });
     };
-    $('#logout').onclick = logoutFlow;
+    $('#logout').onclick = st.demo ? exitDemo : logoutFlow;
+    if (st.demo) $('#logout').textContent = 'お試しを終わる（管理者の画面に戻る）';
   }
 
   function logoutFlow() {
@@ -472,10 +485,11 @@
           '<div class="spacer"></div><div class="row"><button class="btn-sm" data-edit="' + esc(w.id) + '">直す</button>' +
           (w.logins ? '<button class="btn-sm btn-danger" data-revoke="' + esc(w.id) + '">ログインを切る</button>' : '') + '</div></div>';
       }).join('');
-      app.innerHTML = '<div class="row"><button class="btn-primary" id="add">＋ 職人を登録</button></div><div class="spacer"></div>' +
+      app.innerHTML = '<div class="row"><button class="btn-primary" id="add">＋ 職人を登録</button><button id="demo">職人の画面を見る（お試し）</button></div><div class="spacer"></div>' +
         '<p class="muted small">ここに登録したメールアドレスの人だけがログインできます。管理者（' + esc(st.admin.adminEmail) + '）は職人として登録できません。</p>' +
         (cards || '<div class="card muted">まだ登録されていません</div>');
       $('#add').onclick = function () { workerDialog(null); };
+      $('#demo').onclick = startDemo;
       $$('[data-edit]').forEach(function (b) { b.onclick = function () { workerDialog(st.admin.workers.filter(function (w) { return w.id === b.dataset.edit; })[0]); }; });
       $$('[data-revoke]').forEach(function (b) {
         b.onclick = function () {
@@ -510,6 +524,62 @@
     sep.onchange = function () { dlgForm.transport.disabled = sep.checked; };
   }
 
+  /* ---------- お試し（管理者が職人の画面を見る。記録は残らない） ---------- */
+  var DEMO = {
+    sites: function () {
+      return api_real('admin.sites').then(function (d) {
+        var real = d.sites.filter(function (x) { return x.state !== '統合済' && x.state !== '終了'; });
+        return { sites: st.demoData.sites.concat(real), status: st.demoData.status };
+      });
+    },
+    createSite: function (d) {
+      var name = String(d.name || '').trim();
+      if (!name) throw new Error('現場名を入れてください');
+      var site = { id: 'DEMO' + Date.now(), name: name };
+      st.demoData.sites.unshift(site);
+      return { site: site, existed: false };
+    },
+    punch: function (d) {
+      var now = Date.now(), text = jstText(now);
+      var site = st.sites.filter(function (x) { return x.id === d.siteId; })[0] || {};
+      st.demoData.punches.push({ at: now, type: d.type, siteName: site.name, lat: d.lat });
+      st.demoData.status = d.type === '出勤'
+        ? { working: true, siteId: d.siteId, siteName: site.name, since: now, sinceText: text }
+        : { working: false, lastOut: text };
+      return { punch: { atText: text, siteName: site.name }, status: st.demoData.status };
+    },
+    history: function () {
+      var segs = [], open = null;
+      st.demoData.punches.forEach(function (p) {
+        if (p.type === '出勤') open = p;
+        else if (open) {
+          var h = (p.at - open.at) / 3600000;
+          var date = jstText(open.at).slice(0, 10).replace(/\//g, '-');
+          segs.push({ date: date, siteName: open.siteName, inText: jstText(open.at).slice(11), outText: jstText(p.at).slice(11), outDate: jstText(p.at).slice(0, 10).replace(/\//g, '-'), hours: h > 6 ? h - 1 : h });
+          open = null;
+        }
+      });
+      var days = {}; segs.forEach(function (g) { days[g.date] = 1; });
+      return { segments: segs, issues: [], totalDays: Object.keys(days).length, totalHours: segs.reduce(function (a, g) { return a + g.hours; }, 0) };
+    },
+    saveProfile: function (d) { st.demoData.profile = d.profile; return { profile: d.profile }; },
+    logout: function () { return {}; }
+  };
+  function api_real(action, data) { var keep = st.demo; st.demo = false; var pr = api(action, data); st.demo = keep; return pr; }
+  function jstText(ms) { var j = new Date(ms + 9 * 3600000).toISOString(); return j.slice(0, 10).replace(/-/g, '/') + ' ' + j.slice(11, 16); }
+
+  function startDemo() {
+    st.adminMe = st.me; st.adminTab = st.tab;
+    st.demoData = { sites: [], punches: [], status: { working: false }, profile: {} };
+    st.me = { role: 'worker', name: 'お試し', email: st.adminMe.email, profile: st.demoData.profile, status: st.demoData.status };
+    st.demo = true; st.tab = 'punch'; st.selSite = null; st.siteFilter = '';
+    render(); window.scrollTo(0, 0);
+  }
+  function exitDemo() {
+    st.demo = false; st.me = st.adminMe; st.tab = st.adminTab || 'a-workers'; st.demoData = null;
+    render(); window.scrollTo(0, 0); toast('管理者の画面に戻りました');
+  }
+
   /* ---------- 起動 ---------- */
   function boot() {
     if (!st.token) return render();
@@ -521,6 +591,6 @@
     });
   }
   // 管理者画面にもログアウトを置く（バーの名前を押す）
-  document.getElementById('barUser').onclick = function () { if (st.me) logoutFlow(); };
+  document.getElementById('barUser').onclick = function () { if (st.demo) exitDemo(); else if (st.me) logoutFlow(); };
   boot();
 })();
