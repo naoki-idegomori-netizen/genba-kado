@@ -73,6 +73,7 @@ function doPost(e) {
 }
 
 function route_(req) {
+  memo_ = {};
   var a = req.action;
   // ログイン前でも呼べるもの
   if (a === 'requestCode') return requestCode_(req.email);
@@ -84,7 +85,7 @@ function route_(req) {
 
   if (user.role === 'worker') {
     switch (a) {
-      case 'sites': return workerSites_(user);
+      case 'sites': var ws = workerSites_(user); ws.me = meInfo_(user); return ws;
       case 'createSite': return withLock_(function () { return createSite_(user, req.name); });
       case 'punch': return withLock_(function () { return punch_(user, req); });
       case 'history': return history_(user, req.month);
@@ -94,13 +95,14 @@ function route_(req) {
   if (user.role === 'admin') {
     switch (a) {
       case 'admin.workers': return adminWorkers_();
+      case 'admin.refs': return adminRefs_();
       case 'admin.saveWorker': return withLock_(function () { return adminSaveWorker_(req.worker); });
       case 'admin.revoke': return withLock_(function () { return adminRevoke_(req.workerId); });
       case 'admin.sites': return adminSites_();
       case 'admin.createSite': return withLock_(function () { return createSite_(user, req.name); });
       case 'admin.saveSite': return withLock_(function () { return adminSaveSite_(req.site); });
       case 'admin.mergeSite': return withLock_(function () { return adminMergeSite_(req.fromId, req.toId); });
-      case 'admin.punches': return adminPunches_(req.month, req.workerId);
+      case 'admin.punches': var ap = adminPunches_(req.month, req.workerId); if (req.withRefs) { var rf = adminRefs_(); ap.workers = rf.workers; ap.sites = rf.sites; ap.adminEmail = rf.adminEmail; } return ap;
       case 'admin.savePunch': return withLock_(function () { return adminSavePunch_(req.punch); });
       case 'admin.deletePunch': return withLock_(function () { return adminDeletePunch_(req.id); });
       case 'admin.summary': return adminSummary_(req.month);
@@ -344,6 +346,11 @@ function adminSaveWorker_(x) {
   var nw = { 'ID': newId_('W'), '名前': name, 'メール': email, '区分': payType, '単価': rate, '交通費': transport, '請求者氏名': '', '住所': '', 'インボイス登録番号': '', '振込先': '', '登録日時': fmt_(Date.now()), '交通費別途': separate };
   append_('workers', nw);
   return { worker: workerOut_(nw) };
+}
+
+function adminRefs_() {
+  var w = adminWorkers_();
+  return { workers: w.workers, adminEmail: w.adminEmail, sites: adminSites_().sites };
 }
 
 function adminRevoke_(workerId) {
@@ -683,23 +690,30 @@ function sheet_(key) {
   return sh;
 }
 
+// 1回のやりとりの中では、同じシートを読むのは1回だけ（書いたらそのシートは読み直す）
+var memo_ = {};
 function readAll_(key) {
-  var sh = sheet_(key), cols = COLUMNS[key], last = sh.getLastRow();
-  if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, cols.length).getValues().map(function (r, i) {
+  if (!memo_[key]) {
+    var sh = sheet_(key), cols = COLUMNS[key], last = sh.getLastRow();
+    memo_[key] = last < 2 ? [] : sh.getRange(2, 1, last - 1, cols.length).getValues();
+  }
+  var cols2 = COLUMNS[key];
+  return memo_[key].map(function (r, i) {
     var o = { _row: i + 2 };
-    cols.forEach(function (c, j) { o[c] = r[j]; });
+    cols2.forEach(function (c, j) { o[c] = r[j]; });
     return o;
   });
 }
 
 function append_(key, obj) {
   ensureHeader_(key);
+  delete memo_[key];
   sheet_(key).appendRow(COLUMNS[key].map(function (c) { return cell_(obj[c]); }));
 }
 
 function update_(key, row, obj) {
   ensureHeader_(key);
+  delete memo_[key];
   var cols = COLUMNS[key];
   sheet_(key).getRange(row, 1, 1, cols.length).setValues([cols.map(function (c) { return cell_(obj[c]); })]);
 }
@@ -717,6 +731,7 @@ function ensureHeader_(key) {
 function deleteWhere_(key, pred) {
   var sh = sheet_(key), rows = readAll_(key).filter(pred).map(function (r) { return r._row; });
   rows.sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+  delete memo_[key];
   return rows.length;
 }
 

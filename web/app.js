@@ -47,11 +47,46 @@
           if (j.error === 'ログインしてください' && action !== 'verifyCode') { forget(); render(); }
           throw new Error(j.error);
         }
+        if (!READ_ACTIONS[action] && action !== 'verifyCode') cacheClear();
         return j.data;
       });
   }
 
-  function forget() { st.token = null; st.me = null; localStorage.removeItem(TOKEN_KEY); }
+  function forget() { st.token = null; st.me = null; localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(ME_KEY); cacheClear(); }
+
+  /* ---------- 前に見た画面を覚えておく（開いた瞬間に出して、裏で最新にする） ---------- */
+  var ME_KEY = 'rhl-kado-me';
+  var CACHE_PREFIX = 'rhl-kado-cache:';
+  var READ_ACTIONS = { me: 1, sites: 1, history: 1, 'admin.workers': 1, 'admin.sites': 1, 'admin.refs': 1, 'admin.punches': 1, 'admin.summary': 1, 'admin.invoices': 1, requestCode: 1 };
+  function cacheGet(k) { try { return JSON.parse(localStorage.getItem(CACHE_PREFIX + k)); } catch (e) { return null; } }
+  function cacheSet(k, v) { try { localStorage.setItem(CACHE_PREFIX + k, JSON.stringify(v)); } catch (e) { /* いっぱいなら覚えない */ } }
+  function cacheClear() {
+    Object.keys(localStorage).forEach(function (k) { if (k.indexOf(CACHE_PREFIX) === 0) localStorage.removeItem(k); });
+  }
+  function saveMe() { if (st.me && !st.demo) localStorage.setItem(ME_KEY, JSON.stringify(st.me)); }
+  function setSyncing(on) { document.body.classList.toggle('syncing', !!on); }
+  function isTyping() {
+    var a = document.activeElement;
+    return a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  }
+  function swr(key, fetcher, draw) {
+    if (st.demo) return fetcher().then(draw);
+    key = st.me.role + ':' + key;
+    var seq = st.viewSeq, cached = cacheGet(key), shown = false;
+    if (cached) { draw(cached); shown = true; setSyncing(true); }
+    return fetcher().then(function (d) {
+      setSyncing(false);
+      cacheSet(key, d);
+      if (seq !== st.viewSeq) return;
+      if (shown && JSON.stringify(d) === JSON.stringify(cached)) return;
+      if (shown && (dlg.open || isTyping())) return;
+      draw(d);
+    }, function (err) {
+      setSyncing(false);
+      if (shown && seq === st.viewSeq) { toast(err.message, 'err'); return; }
+      throw err;
+    });
+  }
 
   /* ---------- ダイアログ ---------- */
   var dlg = document.getElementById('dlg');
@@ -115,6 +150,7 @@
     Array.prototype.forEach.call(tabs.querySelectorAll('button'), function (b) {
       b.onclick = function () { st.tab = b.dataset.tab; render(); window.scrollTo(0, 0); };
     });
+    st.viewSeq = (st.viewSeq || 0) + 1;
     var banner = document.getElementById('demoBanner');
     if (st.demo) {
       if (!banner) {
@@ -129,7 +165,9 @@
       punch: viewPunch, history: viewHistory, mypage: viewMypage,
       'a-punches': viewAdminPunches, 'a-summary': viewAdminSummary, 'a-sites': viewAdminSites, 'a-workers': viewAdminWorkers
     };
+    var mySeq = st.viewSeq;
     Promise.resolve(views[st.tab]()).catch(function (e) {
+      if (mySeq !== st.viewSeq) return; // もう別の画面（ログインなど）に変わっている
       app.innerHTML = '<div class="alert err">' + esc(e.message) + '</div><button class="btn-block" id="retry">もう一度読み込む</button>';
       $('#retry').onclick = render;
     });
@@ -148,7 +186,7 @@
         e.preventDefault();
         var btn = $('#go'); busy(btn, true, '確認中…');
         api('verifyCode', { email: email, code: e.target.code.value }).then(function (d) {
-          st.token = d.token; st.me = d.me; localStorage.setItem(TOKEN_KEY, d.token);
+          st.token = d.token; st.me = d.me; localStorage.setItem(TOKEN_KEY, d.token); cacheClear(); saveMe();
           st.tab = null; render(); toast('ログインしました', 'ok');
         }).catch(function (err) { busy(btn, false); toast(err.message, 'err'); });
       };
@@ -169,7 +207,8 @@
 
   /* ---------- 職人：打刻 ---------- */
   function viewPunch() {
-    return api('sites').then(function (d) {
+    return swr('sites', function () { return api('sites'); }, function (d) {
+      if (d.me) { st.me = d.me; saveMe(); }
       st.sites = d.sites; st.me.status = d.status; st.hideRule = d.hideRule || { useDays: 30 };
       if (d.status.working) st.selSite = d.status.siteId;
       if (!st.selSite || !st.sites.some(function (s) { return s.id === st.selSite; })) st.selSite = st.sites[0] ? st.sites[0].id : null;
@@ -252,10 +291,17 @@
         return api('createSite', { name: fd.name }).then(function (d) {
           if (!st.sites.some(function (x) { return x.id === d.site.id; })) st.sites.unshift(d.site);
           st.selSite = d.site.id; st.siteFilter = '';
+          rememberSites();
           drawPunch();
           toast(d.existed ? '同じ名前の現場を選びました' : '現場を作りました', 'ok');
         });
       });
+  }
+
+  function rememberSites() {
+    if (st.demo) return;
+    saveMe();
+    cacheSet(st.me.role + ':sites', { sites: st.sites, status: st.me.status, hideRule: st.hideRule, me: st.me });
   }
 
   function getPosition() {
@@ -290,7 +336,7 @@
         if (!pos) return;
         btn.innerHTML = '記録中…';
         return api('punch', Object.assign({ type: type, siteId: siteId }, pos)).then(function (d) {
-          st.me.status = d.status;
+          st.me.status = d.status; rememberSites();
           busy(btn, false);
           toast(type + 'しました（' + d.punch.atText.slice(11) + '・' + d.punch.siteName + '）', 'ok');
           if (navigator.vibrate) navigator.vibrate(80);
@@ -302,7 +348,8 @@
 
   /* ---------- 職人：履歴 ---------- */
   function viewHistory() {
-    return api('history', { month: st.month }).then(function (d) {
+    var month = st.month;
+    return swr('history:' + month, function () { return api('history', { month: month }); }, function (d) {
       var byDate = {};
       d.segments.forEach(function (g) { (byDate[g.date] = byDate[g.date] || []).push(g); });
       var rows = Object.keys(byDate).sort().reverse().map(function (date) {
@@ -336,7 +383,7 @@
       e.preventDefault();
       var f = e.target, btn = $('#save'); busy(btn, true, '保存中…');
       api('saveProfile', { profile: { name: f.name.value, address: f.address.value, invoiceNo: f.invoiceNo.value, bank: f.bank.value } })
-        .then(function (d) { st.me.profile = d.profile; busy(btn, false); toast('保存しました', 'ok'); })
+        .then(function (d) { st.me.profile = d.profile; saveMe(); busy(btn, false); toast('保存しました', 'ok'); })
         .catch(function (err) { busy(btn, false); toast(err.message, 'err'); });
     };
     $('#logout').onclick = st.demo ? exitDemo : logoutFlow;
@@ -351,11 +398,17 @@
   }
 
   /* ---------- 管理者：共通 ---------- */
-  function loadRefs() {
-    return Promise.all([api('admin.workers'), api('admin.sites')]).then(function (r) {
-      st.admin.workers = r[0].workers; st.admin.sites = r[1].sites; st.admin.adminEmail = r[0].adminEmail;
+  // 職人と現場の一覧（新しいサーバーなら1回で、前のサーバーなら2回で取る）
+  function fetchRefs() {
+    return api('admin.refs').catch(function (e) {
+      if (!/できません/.test(e.message)) throw e;
+      return Promise.all([api('admin.workers'), api('admin.sites')]).then(function (r) {
+        return { workers: r[0].workers, adminEmail: r[0].adminEmail, sites: r[1].sites };
+      });
     });
   }
+  function applyRefs(r) { st.admin.workers = r.workers; st.admin.sites = r.sites; st.admin.adminEmail = r.adminEmail; }
+  function loadRefs() { return fetchRefs().then(applyRefs); }
   function monthBar(extra) {
     return '<div class="row"><input type="month" id="month" value="' + st.month + '" class="grow" style="max-width:220px">' + (extra || '') + '</div><div class="spacer"></div>';
   }
@@ -372,7 +425,13 @@
 
   /* ---------- 管理者：打刻 ---------- */
   function viewAdminPunches() {
-    return loadRefs().then(function () { return api('admin.punches', { month: st.month, workerId: st.admin.workerFilter }); }).then(function (d) {
+    var month = st.month, wf = st.admin.workerFilter;
+    return swr('punches:' + month + ':' + wf, function () {
+      return api('admin.punches', { month: month, workerId: wf, withRefs: true }).then(function (d) {
+        return d.workers ? d : fetchRefs().then(function (r) { return Object.assign(d, r); });
+      });
+    }, function (d) {
+      applyRefs(d);
       var rows = d.punches.map(function (p) {
         var loc = (p.lat !== '' && p.lat != null) ? '<a href="https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '" target="_blank" rel="noopener">地図</a>' + (p.accuracy !== '' ? '<div class="muted small">±' + p.accuracy + 'm</div>' : '') : '<span class="tag warn">位置なし</span>';
         return '<tr><td>' + esc(p.atText.slice(5)) + '</td><td>' + esc(p.workerName) + '</td><td>' + esc(p.siteName) + '</td>' +
@@ -419,7 +478,8 @@
 
   /* ---------- 管理者：集計・請求書 ---------- */
   function viewAdminSummary() {
-    return api('admin.summary', { month: st.month }).then(function (d) {
+    var month = st.month;
+    return swr('summary:' + month, function () { return api('admin.summary', { month: month }); }, function (d) {
       var grand = d.workers.reduce(function (a, w) { return a + w.total; }, 0);
       var cards = d.workers.map(function (w) {
         var rows = w.sites.map(function (s) {
@@ -468,7 +528,8 @@
 
   /* ---------- 管理者：現場 ---------- */
   function viewAdminSites() {
-    return loadRefs().then(function () {
+    return swr('refs', fetchRefs, function (r) {
+      applyRefs(r);
       var byId = {}; st.admin.sites.forEach(function (s) { byId[s.id] = s; });
       var order = { '稼働中': 0, '終了': 1, '統合済': 2 };
       var list = st.admin.sites.slice().sort(function (a, b) { return (order[a.state] - order[b.state]) || String(b.createdAt).localeCompare(String(a.createdAt)); });
@@ -513,7 +574,8 @@
 
   /* ---------- 管理者：職人 ---------- */
   function viewAdminWorkers() {
-    return loadRefs().then(function () {
+    return swr('refs', fetchRefs, function (r) {
+      applyRefs(r);
       var cards = st.admin.workers.map(function (w) {
         var p = w.profile || {};
         return '<div class="card"><div class="wcard-head"><h3>' + esc(w.name) + '</h3><span class="tag">' + esc(w.payType) + ' ' + yen(w.rate) + (w.transportSeparate ? '・交通費 別途' : w.transport ? '・交通費 ' + yen(w.transport) + '/日' : '') + '</span></div>' +
@@ -620,7 +682,10 @@
   /* ---------- 起動 ---------- */
   function boot() {
     if (!st.token) return render();
-    api('me').then(function (me) { st.me = me; render(); }).catch(function (err) {
+    var cachedMe = null;
+    try { cachedMe = JSON.parse(localStorage.getItem(ME_KEY)); } catch (e) { /* 読めなければ聞き直す */ }
+    if (cachedMe) { st.me = cachedMe; return render(); }
+    api('me').then(function (me) { st.me = me; saveMe(); render(); }).catch(function (err) {
       if (st.token) {
         app.innerHTML = '<div class="alert err">' + esc(err.message) + '</div><button class="btn-block" id="retry">もう一度読み込む</button>';
         $('#retry').onclick = boot;

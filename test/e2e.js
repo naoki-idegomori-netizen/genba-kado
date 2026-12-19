@@ -84,6 +84,22 @@ const step = async (name, fn) => { await fn(); console.log('✔ ' + name); };
       await p2.close();
     });
 
+    await step('2回目からは、通信を待たずにすぐ画面が出る', async () => {
+      const p3 = await phoneCtx.newPage(); watch(p3, '職人3');
+      let release;
+      const gate = new Promise((r) => (release = r));
+      await p3.route('**/api', async (route) => { await gate; await route.continue(); });
+      const t0 = Date.now();
+      await p3.goto(url);
+      await p3.waitForSelector('.status.on:has-text("田中様邸 浴室リフォーム")', { timeout: 3000 });
+      const ms = Date.now() - t0;
+      assert.ok(await p3.$('body.syncing'), '更新中の表示が出ている');
+      release();
+      await p3.waitForSelector('body:not(.syncing)');
+      console.log('   （通信を止めたまま ' + ms + 'ms で表示）');
+      await p3.close();
+    });
+
     await step('退勤（出勤した現場で記録）', async () => {
       // 出勤を8時間前にずらして、時間が出るようにする
       const r = g.sheets['打刻'].rows[1]; r[1] = r[1] - 8 * 3600000;
